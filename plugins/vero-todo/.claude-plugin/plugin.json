@@ -1,0 +1,29 @@
+{
+  "name": "vero-todo",
+  "displayName": "VeroToDo",
+  "description": "Noted. Done. Keeps a short to-do list beside the chat: type todo: and a task to add it, tick it off when it is done.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Dmitry Koshelenko",
+    "url": "https://github.com/GomelHawk"
+  },
+  "homepage": "https://github.com/GomelHawk/VeroToDo",
+  "repository": "https://github.com/GomelHawk/VeroToDo",
+  "license": "MIT",
+  "keywords": [
+    "todo",
+    "tasks",
+    "list",
+    "notes",
+    "pane"
+  ],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "trigger": {
+      "type": "string",
+      "title": "What opens the list",
+      "description": "Typed into the empty prompt box, opens your to-do list: two to four punctuation characters, not @@, ~~, // or --.",
+      "default": "##"
+    }
+  }
+}
