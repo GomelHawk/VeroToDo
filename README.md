@@ -18,6 +18,12 @@ VeroToDo keeps the list right beside the chat. Type `todo: send email to manager
 prompt and press Enter: the task goes on your list instead of to Claude. Type `##` in the
 empty prompt box to see the list, and tick each task off when it is done.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/GomelHawk/VeroToDo/main/assets/promo.png"
+       alt="VeroToDo at work in Claude Code"
+       width="840">
+</p>
+
 ## What you get
 
 - **Add without leaving the prompt.** A one-line prompt that starts with `todo:` or
