@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1 - 2026-12-03
+
+### Fixed
+
+- **The list at the start of a session, in the desktop app.** When the list cannot be
+  drawn the moment a session starts, VeroToDo tries again a moment later and when the app's
+  window joins the session. Where it still cannot open by itself, one short message says
+  how many tasks are open and that `##` shows them.
+
 ## 1.0.0 - 2026-12-02
 
 ### New

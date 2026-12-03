@@ -9,6 +9,9 @@ import type { On, PromptEditInput, PromptEditResult, PromptOrigin } from 'claude
 
 type World = {
   env?: Record<string, string>
+  // how many opens of the pane come back undrawn, and why
+  unplaced?: number
+  unplacedWhy?: string
   store?: Record<string, unknown>
   // what the prompt box holds at first
   box?: string
@@ -90,11 +93,18 @@ function fakeWorld(on: On, world: World = {}) {
     seen.box = e.text
     return { isFilled: true, text: e.text, cursor: e.text.length }
   })
+  let unplacedLeft = world.unplaced ?? 0
   on('ui.open', ($, e) => {
     seen.opened.push({ id: e.id, focus: e.focus })
+    if (unplacedLeft > 0) {
+      unplacedLeft--
+      return { value: { isPlaced: false, reason: world.unplacedWhy ?? 'no-surface' } }
+    }
     return { value: { isPlaced: true } }
   })
   on('ui.close', () => ({ value: undefined }))
+  // a surface joining the session, as the engine answers it
+  on('session.attach', ($, e) => ({ clientId: e.clientId }) as never)
   // the prompt reaching Claude
   on('prompt.submit', ($, e) => {
     seen.sent.push(e.text)
@@ -561,6 +571,45 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await $.session.start({ cwd: '/repo', surface, isInteractive: false })
       await seen.clock.settle()
       expect(seen.opened).toEqual([])
+    })
+
+    test('a list not drawn at the very start is opened again a moment later: no toast', async ($, on) => {
+      const seen = fakeWorld(on, { store: { 't:a': ITEM('one') }, unplaced: 1 })
+      await start($, surface)
+      await seen.clock.settle()
+      expect(seen.opened.length).toBe(1)
+      await seen.clock.advance(1500)
+      await seen.clock.settle()
+      expect(seen.opened.length).toBe(2)
+      expect(seen.toasts).toEqual([])
+    })
+
+    test('a list that cannot open by itself: one toast with the count, the way to see it and the reason', async ($, on) => {
+      const seen = fakeWorld(on, { store: { 't:a': ITEM('one'), 't:b': ITEM('two', 2) }, unplaced: 9, unplacedWhy: 'no surface places panes' })
+      await start($, surface)
+      await seen.clock.advance(1500)
+      await seen.clock.settle()
+      expect(seen.toasts).toEqual(['VeroToDo: 2 open tasks - type ## to see them (the list did not open by itself: no surface places panes).'])
+      // said once: a surface attaching afterwards opens nothing more
+      await ($.session as unknown as { attach: (e: { surface: Surface; clientId: string }) => Promise<unknown> }).attach({ surface, clientId: 'c1' })
+      await seen.clock.advance(1500)
+      await seen.clock.settle()
+      expect(seen.toasts.length).toBe(1)
+    })
+
+    test('nobody at the prompt at start, then a surface attaches: the list opens for it', async ($, on) => {
+      const seen = fakeWorld(on, { store: { 't:a': ITEM('one') } })
+      await $.session.start({ cwd: '/repo', surface, isInteractive: false })
+      await seen.clock.settle()
+      expect(seen.opened).toEqual([])
+      await ($.session as unknown as { attach: (e: { surface: Surface; clientId: string }) => Promise<unknown> }).attach({ surface, clientId: 'c1' })
+      await seen.clock.settle()
+      expect(seen.opened.length).toBe(1)
+      expect(seen.toasts).toEqual([])
+      // once: a second surface opens nothing more
+      await ($.session as unknown as { attach: (e: { surface: Surface; clientId: string }) => Promise<unknown> }).attach({ surface, clientId: 'c2' })
+      await seen.clock.settle()
+      expect(seen.opened.length).toBe(1)
     })
 
     test('a stopped copy opens nothing at start', async ($, on) => {

@@ -128,8 +128,9 @@ come first, done ones after them, struck through:
 ```
 
 A session that starts with open tasks on the list opens it by itself, the cursor staying
-in the prompt box; close it and it stays closed until the next session. On a narrow
-terminal it waits until you type `##` or widen the window.
+in the prompt box; close it and it stays closed until the next session. Where the list
+cannot open by itself - a narrow terminal, or an app that draws no pane nobody asked for -
+a short message says how many tasks are open, and `##` shows them.
 
 | Key or button | What it does |
 | :-- | :-- |

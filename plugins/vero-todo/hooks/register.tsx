@@ -161,10 +161,39 @@ async function openPane($: EngineInterface) {
 
 // A session starting with open tasks opens the list without the keys; an empty list,
 // done tasks only or a list that cannot be read open nothing and say nothing.
+// A pane opened unasked may not be drawn: no surface is attached yet (the desktop app's
+// page comes after the session starts), or the surface places none. So the open is tried
+// again a moment later, and again when a surface attaches (`session.attach`); where it
+// still is not drawn, one toast says how many tasks are open and how to see them.
+const START_RETRY_MS = 1500
+let startTry = 0
+// the start's open is settled: the list was drawn, the toast was shown, or none was due
+let isStartSettled = true
+
+const openTasksToast = (open: number, why: string) => {
+  const reason = [...why].filter(ch => ch >= ' ' && ch !== '\u007f').join('').trim().slice(0, 60)
+  return `VeroToDo: ${open} open ${open === 1 ? 'task' : 'tasks'} - type ## to see ${open === 1 ? 'it' : 'them'}${reason === '' ? '' : ` (the list did not open by itself: ${reason})`}.`
+}
+
 async function openAtStart($: EngineInterface) {
+  const mine = ++startTry
   await load($)
-  if ((await read($, todos)).open === 0) return
-  await $.ui.open({ id: PANE, title: TITLE, closeOnEscape: true })
+  const { open } = await read($, todos)
+  if (open === 0) {
+    isStartSettled = true
+    return
+  }
+  const first = await $.ui.open({ id: PANE, title: TITLE, closeOnEscape: true })
+  if (first.isPlaced) {
+    isStartSettled = true
+    return
+  }
+  await $.clock.sleep(START_RETRY_MS)
+  // a later try took over (a surface attached), or the list is settled meanwhile
+  if (mine !== startTry || isStartSettled) return
+  const again = await $.ui.open({ id: PANE, title: TITLE, closeOnEscape: true })
+  isStartSettled = true
+  if (!again.isPlaced) $.ui.toast(openTasksToast(open, again.reason), { timeoutMs: 8000 })
 }
 
 // A new session or turn starts from nothing, except where this copy came from (re-read,
@@ -275,8 +304,12 @@ export const register: Register = (on, config) => {
   // Each step fails quiet: the session starts whatever happens here.
   on('session.start', async ($, e, next) => {
     const { source, legacy } = await refreshSource($, true).catch(() => ({ source: INITIAL.source, legacy: undefined }))
-    const isOpening =
-      !isStopped({ ...INITIAL, source, legacy }) && e.isInteractive && (await read($, view).then(v => v.isStartDone !== true, () => false))
+    // due once a start: not for a stopped copy, and not again after a reload
+    const isDue = !isStopped({ ...INITIAL, source, legacy }) && (await read($, view).then(v => v.isStartDone !== true, () => false))
+    // with nobody at the prompt nothing opens now; a surface attaching later still may
+    const isOpening = isDue && e.isInteractive
+    startTry++
+    isStartSettled = !isDue
     await update($, view, cur => ({ ...INITIAL, source, legacy, isStartDone: cur.isStartDone || isOpening })).catch(() => undefined)
     await $.command
       .register({
@@ -292,6 +325,18 @@ export const register: Register = (on, config) => {
     if (isOpening) void openAtStart($).catch(() => undefined)
     return started
   })
+
+  // A surface joined (the desktop app's page, a phone): the start's open, if it is still
+  // owed, has somewhere to be drawn now.
+  on('session.attach', async ($, e, next) => {
+    const joined = await next(e)
+    if (isStartSettled) return joined
+    const v = await read($, view)
+    if (isStopped(v)) return joined
+    await update($, view, cur => ({ ...cur, isStartDone: true }))
+    void openAtStart($).catch(() => undefined)
+    return joined
+  }).catch(($, e, next) => next(e))
 
   // A /clear ends the conversation with no session.start after it, and the plugin goes
   // on: reset only what belongs to the conversation, keep what a later hook needs (the

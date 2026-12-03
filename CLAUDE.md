@@ -143,6 +143,16 @@ read is one `keys` and one `get` per item key read, so at 500 items a main turn 
 `/clear` leaves the list alone. Every key the pane draws starts with `vero-todo-`. A
 pane drawing that fails is one dim line, `VeroToDo could not read the list.`
 
+**A pane not drawn at start.** `$.ui.open` at `session.start` may answer `isPlaced:
+false`: no surface is attached yet (the desktop app's page joins after the session starts),
+the surface places no unasked pane, or the terminal is narrower than the unasked floor.
+`openAtStart()` tries the open once more after `START_RETRY_MS` (1.5 s), and
+`session.attach` runs it again when a surface joins while the start's open is still owed
+(`isStartSettled`, a module flag set at `session.start`; a session started with nobody at
+the prompt is opened for the first surface that attaches). Still undrawn after the retry:
+one toast, `VeroToDo: N open tasks - type ## to see them (the list did not open by
+itself: <reason>)`, the reason the engine's own, cut to one line of 60 characters.
+
 **At start.** `session.start`, in an `isInteractive` session of a copy that is not
 stopped, answers `next(e)` first and then, unawaited, `openAtStart()` reads the store:
 with at least one open item the pane opens as after an add, without `focus`; an empty
