@@ -347,6 +347,17 @@ export const register: Register = (on, config) => {
     return done
   })
 
+  // `$.state` is the session's: after a /clear or /resume the open pane would read an
+  // empty list, so the source is carried over and the list read again from the store.
+  on('session.load', async ($, e, next) => {
+    const before = await read($, view).catch(() => undefined)
+    const loaded = await next(e)
+    if (before === undefined || loaded.skip !== undefined) return loaded
+    await update($, view, () => ({ ...INITIAL, source: before.source, legacy: before.legacy, isStartDone: before.isStartDone })).catch(() => undefined)
+    if (!isStopped(before)) void load($).catch(() => undefined)
+    return loaded
+  }).catch(($, e, next) => next(e))
+
   // The source is read again each turn: an install or uninstall mid-session is picked up
   // here (every turn while stopped, at most every 10 s while working).
   on('turn.start', async ($, e, next) => {

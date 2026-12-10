@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.2 - 2026-12-10
+
+### Fixed
+
+- **The list after `/clear` and `/resume`.** An open list no longer goes blank with
+  "Nothing to do." after you clear the conversation or resume another one: it shows
+  your tasks again straight away.
+
 ## 1.0.1 - 2026-12-03
 
 ### Fixed

@@ -140,7 +140,9 @@ read is one `keys` and one `get` per item key read, so at 500 items a main turn 
 **Remove** asks first (`view.asking`, the item's store key): its buttons become
 `Remove? [ Yes ] [ No ]`, one item at a time; Done, a reopen, closing the pane
 (`ui.close`), a main turn (a subagent's leaves it) and `/clear` forget the question.
-`/clear` leaves the list alone. Every key the pane draws starts with `vero-todo-`. A
+`/clear` leaves the list alone. `$.state` is the session's, so after a `/clear` or
+`/resume` `session.load` carries `view.source`, `view.legacy` and `view.isStartDone` over
+and reads the list again from the store; an open pane keeps showing it. Every key the pane draws starts with `vero-todo-`. A
 pane drawing that fails is one dim line, `VeroToDo could not read the list.`
 
 **A pane not drawn at start.** `$.ui.open` at `session.start` may answer `isPlaced:
@@ -159,7 +161,7 @@ with at least one open item the pane opens as after an add, without `focus`; an 
 list, done items only or a failed read open nothing and toast nothing. `session.start`
 fires once per process and again on an enable, a worker respawn, a reload or an option
 changed in `/config`, never on `/clear` or a resume; `view.isStartDone` (in `$.state`,
-which outlives a reload and `/clear`, unlike a module variable) makes the open at start
+which outlives a reload, unlike a module variable, and `session.load` carries over) makes the open at start
 run once in the process, so a later `session.start` opens nothing. Nothing else opens
 it unasked: a pane the person closes stays closed until the next session, and `/clear`
 opens nothing. A pane a plugin opens unasked is seated only from 144
