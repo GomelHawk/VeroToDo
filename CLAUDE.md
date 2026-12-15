@@ -34,7 +34,9 @@ A one-line prompt that starts with `todo:` or `#todo:`, typed and sent by the pe
 becomes an item of their to-do list instead of going to Claude; `##` typed into an empty
 prompt box (or `/vero-todo`) opens the list in a pane, open items first, each with
 **Done** (struck through, again to undo) and **Remove** (asks first). One list for every
-session and project, kept in the plugin's store. Any other prompt passes untouched: only
+session and project, kept in the plugin's store. A prompt that starts with
+`todo-session:` or `todo: session:` adds an item linked to the session it is sent in,
+shown only in that session's project, with **Open** to switch back. Any other prompt passes untouched: only
 the exact prefix as the very first characters of a one-line prompt makes an item, white
 space around that line aside.
 
@@ -95,6 +97,26 @@ that box is left alone); then the pane opens without `focus`, so the keys stay i
 prompt box. A task that is not added - too long, the store failed, or the list holds
 `MAX_ITEMS` (500) - is a toast and a `{ drop }` with the reason: the prompt stays in the
 box, sent nowhere.
+
+**Linked items.** `sessionAddOf()` matches `todo-session:` or `todo: session:` (each also
+with `#`, any case) and is checked before `addOf()`, which would take `todo: session: x`
+as a plain task. The item is kept as `{ text, at, session: { id, root } }`: `$.session.id()`
+(what `/resume` takes) and `$.session.root()` (the project root). `sessionOf()` takes only
+an id of `[A-Za-z0-9_-]` (it goes into a `/resume` command) and a non-empty root; an item
+whose `session` is no link is unreadable, never drawn as a plain one. A session that
+cannot be read is a toast and a `{ drop }`, as a failed add. Each read of the list reads
+the root and id too: `shownOf(list, unreadable, root, current)` leaves out the items of
+another project, draws the plain items first and the linked ones after a dim line
+(`── Sessions in this project ──`), each part open first, and counts `open`/`done` over the
+items drawn. A linked item shows `/resume <id>` (or `this session`) under its text and an
+**Open** button (`vero-todo-open-<id>`) unless it is the current session: Open calls
+`$.session.load({ id })`; a `{ skip }` is a toast with the reason; a rejection (a turn
+runs, a dialog, not the terminal) puts `/resume <id>` into an empty prompt box with a
+toast to press Enter, or names it in a toast when the box holds a draft. The engine does
+not raise the plugin's own `session.load` hook for its own `$.session.load` (the debug
+log says `session.load skipped: re-entry`), so Open runs `afterSwitch()` - what that hook
+does after a /resume or /clear - itself: the source carried over, the list read again.
+The test kit cannot resume a session, so a successful switch is checked live only.
 
 **The trigger.** A `prompt.edit` hook: the last character of the `trigger` option
 (default `##`) typed into a box holding exactly the rest of it; `trigger()` answers an

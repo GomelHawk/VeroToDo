@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { DEFAULT_TRIGGER, MAX_DRAWN, MAX_READ, MAX_TEXT, addOf, cleaned, isSentBox, isTooLong, itemKeysOf, itemOf, listOf, shownOf, straysOf, trigger, triggerOf } from '../hooks/todos'
+import { DEFAULT_TRIGGER, MAX_DRAWN, MAX_READ, MAX_TEXT, addOf, cleaned, isSentBox, isTooLong, itemKeysOf, itemOf, listOf, sessionAddOf, sessionOf, shownOf, straysOf, trigger, triggerOf } from '../hooks/todos'
 
 // The pure rules, as tables: what ## is, which prompt is a new item, how the stored items
 // are read and shown.
@@ -89,6 +89,29 @@ describe('which prompt is a new item', () => {
   })
 })
 
+describe('which prompt is an item linked to this session', () => {
+  test('todo-session: or todo: session:, each also with #, any case, one line', () => {
+    expect(sessionAddOf('todo-session: check the retry logic')).toBe('check the retry logic')
+    expect(sessionAddOf('#Todo-Session:x')).toBe('x')
+    expect(sessionAddOf('todo: session: x')).toBe('x')
+    expect(sessionAddOf('  TODO:session:\tx  ')).toBe('x')
+    expect(sessionAddOf('#todo:  Session:  x')).toBe('x')
+  })
+
+  test('anything else is no linked item', () => {
+    for (const text of ['todo-session:', 'todo: session:  ', 'todo: x', 'todo: sessions: x', 'todo-sessions: x', 'todo -session: x', 'todo-session: two\nlines', 'see todo-session: x']) {
+      expect([text, sessionAddOf(text)]).toEqual([text, undefined])
+    }
+  })
+
+  test('a link: a plain id and a project root', () => {
+    expect(sessionOf({ id: '0f1e-2d3c', root: '/repo' })).toEqual({ id: '0f1e-2d3c', root: '/repo' })
+    for (const bad of [undefined, null, [], { id: 'a b', root: '/repo' }, { id: 'a;rm', root: '/repo' }, { id: '', root: '/repo' }, { id: 'a', root: '' }, { id: 'a', root: 1 }, { root: '/repo' }]) {
+      expect(sessionOf(bad)).toBe(undefined)
+    }
+  })
+})
+
 describe('a task as the list keeps and draws it', () => {
   test('control characters, DEL and line breaks are single spaces', () => {
     expect(cleaned('a\u0000b\u001fc\u007fd\u0085e\u009ff\r\ng\u2028h')).toBe('a b c d e f g h')
@@ -129,6 +152,27 @@ describe('the stored items', () => {
     for (const bad of [undefined, null, 'x', [item('x')], { text: 'x' }, { text: 1, at: 1 }, { text: 'x', at: Infinity }]) {
       expect(itemOf(bad)).toBe(undefined)
     }
+  })
+
+  test('an item linked to a session keeps the link; a link that is none makes no item', () => {
+    expect(itemOf({ text: 'x', at: 1, session: { id: 'S1', root: '/repo' } })).toEqual({ text: 'x', isDone: false, at: 1, session: { id: 'S1', root: '/repo' } })
+    expect(itemOf({ text: 'x', at: 1, session: { id: 'a b', root: '/repo' } })).toBe(undefined)
+    expect(itemOf({ text: 'x', at: 1, session: 'S1' })).toBe(undefined)
+  })
+
+  test('shown: plain items first, then this project\'s linked ones; another project\'s are left out', () => {
+    const link = (id: string, root: string) => ({ id, root })
+    const list = listOf([
+      { key: 't:s1', value: { ...item('mine, done', 1), session: link('S1', '/repo') } },
+      { key: 't:a', value: item('plain', 2) },
+      { key: 't:s2', value: { ...item('mine, open', 3), session: link('S2', '/repo') } },
+      { key: 't:s3', value: { ...item('elsewhere', 4), session: link('S3', '/other') } },
+      { key: 't:b', value: item('plain, done', 5) },
+    ], ['t:s1', 't:a', 't:s2', 't:s3', 't:b', 'd:s1', 'd:b'])
+    const view = shownOf(list, 0, '/repo', 'S2')
+    expect(view.shown.map(t => t.id)).toEqual(['a', 'b', 's2', 's1'])
+    expect([view.open, view.done, view.current]).toEqual([2, 2, 'S2'])
+    expect(shownOf(list).shown.map(t => t.id)).toEqual(['a', 'b'])
   })
 
   test('a huge stored text is cut before it is cleaned, never inside a character', () => {

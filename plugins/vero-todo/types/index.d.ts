@@ -17,22 +17,25 @@ export type View = {
 }
 
 // One item of the list: its id in the pane, the store key it is kept under, the task,
-// whether it is done, and when it was added (milliseconds since 1970).
+// whether it is done, when it was added (milliseconds since 1970), and the session it
+// links to: its id and project root.
 export type Todo = {
   id: string
   key: string
   text: string
   isDone: boolean
   at: number
+  session?: { id: string; root: string }
 }
 
 // What the pane draws: the items shown (at most 50), how many are open and done in all,
-// and how many stored entries are left out as no items.
+// how many stored entries are left out as no items, and this session's id.
 export type TodoList = {
   shown: Todo[]
   open: number
   done: number
   unreadable: number
+  current?: string
 }
 
 declare module 'claude-code' {

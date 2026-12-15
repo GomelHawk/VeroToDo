@@ -56,6 +56,27 @@ export function addOf(prompt: string): string | undefined {
   return text === '' ? undefined : text
 }
 
+// A prompt that adds an item linked to the session it is sent in: as `addOf`, but
+// `todo-session:` or `todo: session:` (each also with `#`, any case) before the comment.
+// Checked before `addOf`, which would take `todo: session: x` as a plain task.
+const ADD_SESSION = /^#?todo(?:-session:|:[^\S\n\r\v\f\u2028\u2029]*session:)[^\S\n\r\v\f\u2028\u2029]*(\S.*)$/i
+export function sessionAddOf(prompt: string): string | undefined {
+  const m = prompt.trim().match(ADD_SESSION)
+  const text = m ? flat(m[1]!) : ''
+  return text === '' ? undefined : text
+}
+
+// A session an item links to: its id (what `/resume` takes) and its project root. The id
+// is put into a `/resume` command, so only a plain one counts.
+export type SessionLink = { id: string; root: string }
+const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
+export function sessionOf(value: unknown): SessionLink | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const s = value as Record<string, unknown>
+  if (typeof s.id !== 'string' || !SESSION_ID.test(s.id) || typeof s.root !== 'string') return undefined
+  return s.root === '' || s.root.length > 4096 ? undefined : { id: s.id, root: s.root }
+}
+
 // Whether a task is longer than MAX_TEXT characters.
 export const isTooLong = (text: string) => Array.from(text).length > MAX_TEXT
 
@@ -72,17 +93,20 @@ export const MAX_READ = MAX_ITEMS + 100
 const MAX_STORED = 4 * MAX_TEXT
 
 // `isDone` is true only for an item kept as `{ text, isDone: true, at }`, which is read
-// as done.
-export type Item = { text: string; isDone: boolean; at: number }
+// as done. An item kept with `session` links to that session.
+export type Item = { text: string; isDone: boolean; at: number; session?: SessionLink }
 export type Entry = { key: string; value: unknown }
 
-// A stored item, or undefined when it is not one.
+// A stored item, or undefined when it is not one (a `session` that is no link included).
 export function itemOf(value: unknown): Item | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const t = value as Record<string, unknown>
   if (typeof t.text !== 'string' || typeof t.at !== 'number' || !Number.isFinite(t.at)) return undefined
+  const session = t.session === undefined ? undefined : sessionOf(t.session)
+  if (t.session !== undefined && session === undefined) return undefined
   const cut = t.text.slice(0, MAX_STORED)
-  return { text: /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut, isDone: t.isDone === true, at: t.at }
+  const item = { text: /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut, isDone: t.isDone === true, at: t.at }
+  return session === undefined ? item : { ...item, session }
 }
 
 // The item keys one read of the list gets: the newest MAX_READ of them.
@@ -120,17 +144,22 @@ export function listOf(entries: readonly Entry[], keys: readonly string[] = []):
   return items.map((t, i) => (safe.has(t.id) ? t : { ...t, id: freeId(t.id, taken, i) }))
 }
 
-// What the pane shows: open items first, then done ones, each in the order added; at
-// most MAX_DRAWN of them, every text cleaned; and how many stored entries are left out.
-export function shownOf(list: readonly Todo[], unreadable = 0): TodoList {
-  const byAt = [...list].sort((a, b) => a.at - b.at)
-  const ordered = [...byAt.filter(t => !t.isDone), ...byAt.filter(t => t.isDone)]
-  const open = list.filter(t => !t.isDone).length
+// What the pane shows: the plain items, then the items linked to a session of this
+// project (`root`; another project's are left out), each part open first, then done, in
+// the order added; at most MAX_DRAWN in all, every text cleaned; how many stored entries
+// are left out; and the session this is (`current`), which needs no Open.
+export function shownOf(list: readonly Todo[], unreadable = 0, root?: string, current?: string): TodoList {
+  const mine = list.filter(t => t.session === undefined || t.session.root === root)
+  const byAt = [...mine].sort((a, b) => a.at - b.at)
+  const order = (part: Todo[]) => [...part.filter(t => !t.isDone), ...part.filter(t => t.isDone)]
+  const ordered = [...order(byAt.filter(t => t.session === undefined)), ...order(byAt.filter(t => t.session !== undefined))]
+  const open = mine.filter(t => !t.isDone).length
   return {
     shown: ordered.slice(0, MAX_DRAWN).map(t => ({ ...t, text: cleaned(t.text) })),
     open,
-    done: list.length - open,
+    done: mine.length - open,
     unreadable,
+    ...(current === undefined ? {} : { current }),
   }
 }
 

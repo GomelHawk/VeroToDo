@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Todo, TodoList, View } from '../types'
-import { ITEM_PREFIX, MAX_ITEMS, MAX_TEXT, addOf, cleaned, doneKeyOf, isSentBox, isTooLong, itemKeysOf, itemOf, listOf, shownOf, straysOf, trigger, triggerOf } from './todos'
+import { ITEM_PREFIX, MAX_ITEMS, MAX_TEXT, addOf, cleaned, doneKeyOf, isSentBox, isTooLong, itemKeysOf, itemOf, listOf, sessionAddOf, sessionOf, shownOf, straysOf, trigger, triggerOf } from './todos'
+import type { SessionLink } from './todos'
 import {
   MOVE_LABELS,
   REMOVE_LABELS,
@@ -47,9 +48,13 @@ const TOAST = {
   unreadable: 'VeroToDo could not read the list.',
   gone: 'VeroToDo: that task is no longer on the list.',
   paused: 'VeroToDo is paused: see the band above the prompt.',
+  noSession: 'VeroToDo could not read this session, so the task was not added. It is still in the prompt box.',
+  here: 'VeroToDo: that is the session you are in.',
 }
 // The line under the prompt when an item is added in place of a prompt.
-const addedLine = (text: string) => `VeroToDo: added "${cleaned(text)}"`
+const addedLine = (text: string, isSession = false) => `VeroToDo: added "${cleaned(text)}"${isSession ? ' with a link to this session' : ''}`
+// A reason the engine gave, as one short line.
+const oneLine = (why: string) => [...why].filter(ch => ch >= ' ' && ch !== '\u007f').join('').trim().slice(0, 60)
 
 const INITIAL: View = { source: { kind: 'dev' } }
 const view = atom({ plugin: 'vero-todo', key: 'view' } as const, INITIAL)
@@ -97,20 +102,23 @@ function load($: EngineInterface): Promise<void> {
 }
 async function refresh($: EngineInterface) {
   const { list, unreadable, strays } = await readStore($)
-  await update($, todos, () => shownOf(list, unreadable))
+  // the project decides which linked items are drawn; without it none are
+  const [root, current] = await Promise.all([$.session.root().catch(() => undefined), $.session.id().catch(() => undefined)])
+  await update($, todos, () => shownOf(list, unreadable, root, current))
   for (const key of strays) await $.store.delete(key).catch(() => undefined)
 }
 
 // A new task under a key of its own: the reason it was not added, or undefined. Below
 // the cap in keys it answers after one listing; at it, the list is read and only the
 // items that can be read count. The list is read again without holding the answer.
-async function add($: EngineInterface, text: string): Promise<string | undefined> {
+async function add($: EngineInterface, text: string, session?: SessionLink): Promise<string | undefined> {
   if ((await itemCount($)) >= MAX_ITEMS) {
     await load($)
     const { open, done } = await read($, todos)
     if (open + done >= MAX_ITEMS) return TOAST.full
   }
-  await $.store.set(ITEM_PREFIX + crypto.randomUUID(), { text, at: await $.clock.now() })
+  const at = await $.clock.now()
+  await $.store.set(ITEM_PREFIX + crypto.randomUUID(), session === undefined ? { text, at } : { text, at, session })
   void load($).catch(() => undefined)
   return undefined
 }
@@ -146,6 +154,48 @@ async function remove($: EngineInterface, t: Todo) {
   await load($)
 }
 
+// The session a linked item is added for: this one, by its id and project root.
+async function thisSession($: EngineInterface): Promise<SessionLink | undefined> {
+  const [id, root] = await Promise.all([$.session.id(), $.session.root()])
+  return sessionOf({ id, root })
+}
+
+// `$.state` is the session's: after a switch the source is carried over and the list read
+// again from the store, so an open pane does not draw an empty list.
+async function afterSwitch($: EngineInterface, before: View) {
+  await update($, view, () => ({ ...INITIAL, source: before.source, legacy: before.legacy, isStartDone: before.isStartDone })).catch(() => undefined)
+  if (!isStopped(before)) void load($).catch(() => undefined)
+}
+
+// Open switches to the linked session, as /resume does. Where the engine cannot switch now
+// (a turn runs, a dialog is open, not the terminal), `/resume <id>` is put into an empty
+// prompt box for Enter, or named in a toast.
+async function openSession($: EngineInterface, t: Todo) {
+  await stopAsking($)
+  const id = t.session?.id
+  if (id === undefined) return
+  if (id === (await $.session.id())) {
+    $.ui.toast(TOAST.here)
+    return
+  }
+  // the engine raises no session.load hook of this plugin's own for this call, so the
+  // switch's after-work is done here
+  const before = await read($, view)
+  const loaded = await $.session.load({ id }).catch(() => undefined)
+  if (loaded !== undefined) {
+    if (loaded.skip !== undefined) $.ui.toast(`VeroToDo could not open that session: ${oneLine(loaded.skip)}.`, { timeoutMs: 8000 })
+    else await afterSwitch($, before)
+    return
+  }
+  const command = `/resume ${id}`
+  const { text } = await $.prompt.read()
+  const filled = text.trim() === '' ? await $.prompt.fill({ text: command, mode: 'replace' }) : { isFilled: false }
+  $.ui.toast(
+    filled.isFilled ? `VeroToDo cannot switch sessions right now: press Enter to run ${command}.` : `VeroToDo cannot switch sessions right now: run ${command}.`,
+    { timeoutMs: 8000 },
+  )
+}
+
 // After an add the box is emptied, but only while it still holds the prompt sent.
 async function emptyBox($: EngineInterface, sent: string) {
   const box = await $.prompt.read()
@@ -171,7 +221,7 @@ let startTry = 0
 let isStartSettled = true
 
 const openTasksToast = (open: number, why: string) => {
-  const reason = [...why].filter(ch => ch >= ' ' && ch !== '\u007f').join('').trim().slice(0, 60)
+  const reason = oneLine(why)
   return `VeroToDo: ${open} open ${open === 1 ? 'task' : 'tasks'} - type ## to see ${open === 1 ? 'it' : 'them'}${reason === '' ? '' : ` (the list did not open by itself: ${reason})`}.`
 }
 
@@ -289,6 +339,9 @@ function statusText(what: string, list: TodoList): string {
       'opens while you keep typing in the prompt; so does a session that starts with open tasks. **Done** strikes an item through (press it again to undo), ' +
       '**Remove** asks **Remove?** and deletes it on **Yes**. The list is the same in every session and project.',
     '',
+    'A prompt that starts with `todo-session:` or `todo: session:` adds the comment with a link to the session you are in. ' +
+      'Such items are listed under the plain ones, only in that project; **Open** switches back to the session, as `/resume` does.',
+    '',
     `Now: ${list.open} open, ${list.done} done.`,
     '',
     'Options (change them in `/config`):',
@@ -353,8 +406,7 @@ export const register: Register = (on, config) => {
     const before = await read($, view).catch(() => undefined)
     const loaded = await next(e)
     if (before === undefined || loaded.skip !== undefined) return loaded
-    await update($, view, () => ({ ...INITIAL, source: before.source, legacy: before.legacy, isStartDone: before.isStartDone })).catch(() => undefined)
-    if (!isStopped(before)) void load($).catch(() => undefined)
+    await afterSwitch($, before)
     return loaded
   }).catch(($, e, next) => next(e))
 
@@ -458,10 +510,16 @@ export const register: Register = (on, config) => {
   on('prompt.submit', async ($, e, next) => {
     const v = await read($, view)
     if (isStopped(v) || e.origin.kind !== 'composer' || e.isMeta || e.command !== undefined || e.attachments?.length) return next(e)
-    const text = addOf(e.text)
+    const linked = sessionAddOf(e.text)
+    const text = linked ?? addOf(e.text)
     if (text === undefined) return next(e)
+    const session = linked === undefined ? undefined : await thisSession($).catch(() => undefined)
     // not added: the reason, and the prompt stays in the box, sent nowhere
-    const refused = isTooLong(text) ? TOAST.tooLong : await add($, text).catch(() => TOAST.notAdded)
+    const refused = isTooLong(text)
+      ? TOAST.tooLong
+      : linked !== undefined && session === undefined
+        ? TOAST.noSession
+        : await add($, text, session).catch(() => TOAST.notAdded)
     if (refused !== undefined) {
       $.ui.toast(refused, { timeoutMs: 8000 })
       return { drop: refused }
@@ -471,59 +529,79 @@ export const register: Register = (on, config) => {
       .then(() => emptyBox($, e.text))
       .then(() => $.ui.open({ id: PANE, title: TITLE, closeOnEscape: true }))
       .catch(() => $.ui.toast(TOAST.error))
-    return { drop: addedLine(text) }
+    return { drop: addedLine(text, session !== undefined) }
   }).catch(($, e, next) => next(e))
 
-  // The list: open items first, then done ones struck through, each with its buttons
-  // under its text; at most 50, then how many more. A list that cannot be read is one
-  // dim line.
+  // The list: the plain items, then under a line the items linked to a session of this
+  // project; each part open items first, then done ones struck through, each with its
+  // buttons under its text; at most 50, then how many more. A list that cannot be read is
+  // one dim line.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const v = await read($, view)
     if (isStopped(v)) return <Text dimColor>{TOAST.paused}</Text>
-    const { shown, open, done, unreadable } = await read($, todos)
+    const { shown, open, done, unreadable, current } = await read($, todos)
     const asking = v.asking
     const list = shown.map(t => ({ ...t, text: cleaned(t.text) }))
+    const plain = list.filter(t => t.session === undefined)
+    const linked = list.filter(t => t.session !== undefined)
     const more = open + done - list.length
+    const row = (t: Todo) => (
+      <Box key={`vero-todo-item-${t.id}`} flexDirection="column" marginTop={1}>
+        <Box flexDirection="row">
+          <Text dimColor={t.isDone}>{t.isDone ? '✓ ' : '• '}</Text>
+          <Text strikethrough={t.isDone} dimColor={t.isDone}>
+            {t.text}
+          </Text>
+        </Box>
+        {t.session !== undefined && (
+          <Box paddingLeft={2}>
+            <Text dimColor>{t.session.id === current ? 'this session' : `/resume ${t.session.id}`}</Text>
+          </Box>
+        )}
+        {asking === t.key && (
+          <Box flexDirection="row" gap={1} paddingLeft={2}>
+            <Text>Remove?</Text>
+            <Button key={`vero-todo-yes-${t.id}`} variant="primary" onPress={pressed($, () => remove($, t))}>
+              Yes
+            </Button>
+            <Button key={`vero-todo-no-${t.id}`} onPress={pressed($, () => stopAsking($))}>
+              No
+            </Button>
+          </Box>
+        )}
+        {asking !== t.key && (
+          <Box flexDirection="row" gap={1} paddingLeft={2}>
+            {t.session !== undefined && t.session.id !== current && (
+              <Button key={`vero-todo-open-${t.id}`} variant="primary" onPress={pressed($, () => openSession($, t))}>
+                Open
+              </Button>
+            )}
+            <Button key={`vero-todo-done-${t.id}`} onPress={pressed($, () => setDone($, t, !t.isDone))}>
+              {t.isDone ? 'Undo' : 'Done'}
+            </Button>
+            <Button key={`vero-todo-remove-${t.id}`} onPress={pressed($, () => askRemove($, t))}>
+              Remove
+            </Button>
+          </Box>
+        )}
+      </Box>
+    )
     return (
       <Box flexDirection="column">
-        <Text dimColor>Add an item: type "todo: ..." in the prompt and press Enter.</Text>
+        <Text dimColor>Add an item: type "todo: ..." in the prompt and press Enter; "todo-session: ..." links it to this session.</Text>
         {list.length === 0 && (
           <Box marginTop={1}>
             <Text dimColor>Nothing to do.</Text>
           </Box>
         )}
-        {list.map(t => (
-          <Box key={`vero-todo-item-${t.id}`} flexDirection="column" marginTop={1}>
-            <Box flexDirection="row">
-              <Text dimColor={t.isDone}>{t.isDone ? '✓ ' : '• '}</Text>
-              <Text strikethrough={t.isDone} dimColor={t.isDone}>
-                {t.text}
-              </Text>
-            </Box>
-            {asking === t.key && (
-              <Box flexDirection="row" gap={1} paddingLeft={2}>
-                <Text>Remove?</Text>
-                <Button key={`vero-todo-yes-${t.id}`} variant="primary" onPress={pressed($, () => remove($, t))}>
-                  Yes
-                </Button>
-                <Button key={`vero-todo-no-${t.id}`} onPress={pressed($, () => stopAsking($))}>
-                  No
-                </Button>
-              </Box>
-            )}
-            {asking !== t.key && (
-              <Box flexDirection="row" gap={1} paddingLeft={2}>
-                <Button key={`vero-todo-done-${t.id}`} onPress={pressed($, () => setDone($, t, !t.isDone))}>
-                  {t.isDone ? 'Undo' : 'Done'}
-                </Button>
-                <Button key={`vero-todo-remove-${t.id}`} onPress={pressed($, () => askRemove($, t))}>
-                  Remove
-                </Button>
-              </Box>
-            )}
+        {plain.map(row)}
+        {linked.length > 0 && (
+          <Box key="vero-todo-sessions" marginTop={1}>
+            <Text dimColor>{'── Sessions in this project ──'}</Text>
           </Box>
-        ))}
+        )}
+        {linked.map(row)}
         {more > 0 && (
           <Box marginTop={1}>
             <Text dimColor>{`and ${more} more`}</Text>

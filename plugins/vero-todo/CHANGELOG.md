@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 - 2026-12-15
+
+### New
+
+- **Come back to a session.** A one-line prompt that starts with `todo-session:` or
+  `todo: session:` adds your comment to the list with a link to the session you are in.
+  Linked tasks are listed under the plain ones, after a line, and only in the project
+  they were added in. **Open** switches back to that session, as `/resume` does; while
+  Claude Code cannot switch, `/resume <id>` is put into the prompt box for you to press
+  Enter.
+
 ## 1.0.2 - 2026-12-10
 
 ### Fixed

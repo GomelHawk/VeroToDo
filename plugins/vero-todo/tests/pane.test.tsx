@@ -28,6 +28,13 @@ type World = {
   meanwhile?: (kept: Map<string, unknown>) => void
   // run before each store call works on the store: another window's calls in between
   before?: (kept: Map<string, unknown>) => void
+  // the session's id (default S1) and project root (default /repo); the id cannot be read
+  sessionId?: string
+  root?: string
+  failSessionId?: boolean
+  // the engine cannot switch sessions now (a turn runs), or a hook refuses the switch
+  cannotLoad?: boolean
+  skipLoad?: string
 }
 
 function fakeWorld(on: On, world: World = {}) {
@@ -42,6 +49,8 @@ function fakeWorld(on: On, world: World = {}) {
     box: world.box ?? '',
     calls: { keys: 0, get: 0, set: 0, delete: 0 },
     got: [] as string[],
+    loaded: [] as (string | undefined)[],
+    sessionId: world.sessionId ?? 'S1',
   }
   // the plugin's store, in memory, so a test can read what was kept; as the engine's,
   // each call works on the store as it is at that moment: a get reads a copy, a set
@@ -103,6 +112,18 @@ function fakeWorld(on: On, world: World = {}) {
     return { value: { isPlaced: true } }
   })
   on('ui.close', () => ({ value: undefined }))
+  on('session.id', () => {
+    if (world.failSessionId) throw new Error('no session')
+    return { value: seen.sessionId }
+  })
+  on('session.root', () => ({ value: world.root ?? '/repo' }))
+  // a switch of session, as /resume makes it
+  on('session.load', async ($, e, next) => {
+    seen.loaded.push(e.id)
+    if (world.cannotLoad) throw new Error('a turn is running')
+    if (world.skipLoad !== undefined) return { skip: world.skipLoad }
+    return next(e)
+  })
   // a surface joining the session, as the engine answers it
   on('session.attach', ($, e) => ({ clientId: e.clientId }) as never)
   // the prompt reaching Claude
@@ -764,6 +785,78 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const keys = [...(await pane.findAll({ type: 'Box' })), ...(await pane.findAll({ type: 'Button' }))].flatMap(n => (n.key ? [n.key] : []))
       expect(keys.length).toBe(6)
       expect(keys.filter(k => !k.startsWith('vero-todo-'))).toEqual([])
+    })
+
+    test('todo-session: adds the comment with a link to this session, nothing sent', async ($, on) => {
+      const seen = fakeWorld(on)
+      await start($, surface)
+      expect(await send($, seen, 'todo-session: check the retry logic')).toEqual({ drop: 'VeroToDo: added "check the retry logic" with a link to this session' })
+      expect(await send($, seen, 'todo: session: second')).toEqual({ drop: 'VeroToDo: added "second" with a link to this session' })
+      expect(seen.sent).toEqual([])
+      expect([...seen.kept.values()].map(v => (v as { session: unknown }).session)).toEqual([
+        { id: 'S1', root: '/repo' },
+        { id: 'S1', root: '/repo' },
+      ])
+    })
+
+    test('a session that cannot be read: not added, a toast, the prompt kept in the box', async ($, on) => {
+      const seen = fakeWorld(on, { failSessionId: true })
+      await start($, surface)
+      const noSession = 'VeroToDo could not read this session, so the task was not added. It is still in the prompt box.'
+      expect(await send($, seen, 'todo-session: x')).toEqual({ drop: noSession })
+      expect(seen.toasts).toEqual([noSession])
+      expect(seen.box).toBe('todo-session: x')
+      expect(seen.kept.size).toBe(0)
+    })
+
+    test('linked items: under a line after the plain ones, only this project\'s; this session has no Open', async ($, on) => {
+      const link = (id: string, root = '/repo') => ({ id, root })
+      fakeWorld(on, {
+        store: {
+          't:s1': { ...ITEM('here', 1), session: link('S1') },
+          't:a': ITEM('plain', 2),
+          't:s2': { ...ITEM('earlier work', 3), session: link('S2') },
+          't:s3': { ...ITEM('another project', 4), session: link('S3', '/other') },
+        },
+      })
+      await start($, surface)
+      await openList($)
+      const pane = await mountPane($, surface)
+      expect(await items(pane)).toEqual(['plain', 'here', 'earlier work'])
+      const text = await texts(pane)
+      expect(text.indexOf('── Sessions in this project ──')).toBeGreaterThan(text.indexOf('plain'))
+      expect(text).toContain('this session')
+      expect(text).toContain('/resume S2')
+      expect(await buttons(pane)).toEqual([
+        'vero-todo-done-a', 'vero-todo-remove-a',
+        'vero-todo-done-s1', 'vero-todo-remove-s1',
+        'vero-todo-open-s2', 'vero-todo-done-s2', 'vero-todo-remove-s2',
+      ])
+    })
+
+    test('Open asks for the linked session; a refusal says why', async ($, on) => {
+      const seen = fakeWorld(on, { skipLoad: 'no such session', store: { 't:s2': { ...ITEM('earlier work'), session: { id: 'S2', root: '/repo' } } } })
+      await start($, surface)
+      await openList($)
+      const pane = await mountPane($, surface)
+      await pane.press({ key: 'vero-todo-open-s2' })
+      expect(seen.loaded).toEqual(['S2'])
+      expect(seen.toasts).toEqual(['VeroToDo could not open that session: no such session.'])
+      expect(seen.box).toBe('')
+    })
+
+    test('Open where the engine cannot switch now: /resume <id> put into an empty box, or named', async ($, on) => {
+      const seen = fakeWorld(on, { cannotLoad: true, store: { 't:s2': { ...ITEM('earlier work'), session: { id: 'S2', root: '/repo' } } } })
+      await start($, surface)
+      await openList($)
+      const pane = await mountPane($, surface)
+      await pane.press({ key: 'vero-todo-open-s2' })
+      expect(seen.box).toBe('/resume S2')
+      expect(seen.toasts).toEqual(['VeroToDo cannot switch sessions right now: press Enter to run /resume S2.'])
+      seen.box = 'a draft'
+      await pane.press({ key: 'vero-todo-open-s2' })
+      expect(seen.box).toBe('a draft')
+      expect(seen.toasts.at(-1)).toBe('VeroToDo cannot switch sessions right now: run /resume S2.')
     })
 
     test('a pane that cannot be drawn: one dim line, never a blank pane', async ($, on) => {

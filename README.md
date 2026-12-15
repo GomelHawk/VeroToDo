@@ -35,6 +35,9 @@ empty prompt box to see the list, and tick each task off when it is done.
   again to bring it back); Remove asks first, then deletes it.
 - **One list everywhere.** The same list in every session and every project, kept until
   you remove the tasks.
+- **Come back to a session.** `todo-session:` adds a note with a link to the session you
+  are in; it is listed under the other tasks in that project, and **Open** takes you back
+  to that session.
 
 ## Install
 
@@ -114,7 +117,7 @@ come first, done ones after them, struck through:
 ```
 ╭ VeroToDo ─────────────────────────────────────────────────╮
 │ Add an item: type "todo: ..." in the prompt and press     │
-│ Enter.                                                    │
+│ Enter; "todo-session: ..." links it to this session.      │
 │                                                           │
 │ • send email for managers                                 │
 │   [ Done ] [ Remove ]                                     │
@@ -127,6 +130,33 @@ come first, done ones after them, struck through:
 ╰───────────────────────────────────────────────────────────╯
 ```
 
+**Link a task to this session** with `todo-session:` (or `todo: session:`) and your
+comment:
+
+```
+❯ todo-session: finish the retry logic after the review
+```
+
+The task is kept with a link to the session you are in. Plain tasks are shown in every
+project; linked ones only in the project they were added in, under a line after the
+plain ones:
+
+```
+│ • send email for managers                                 │
+│   [ Done ] [ Remove ]                                     │
+│                                                           │
+│ ── Sessions in this project ──                            │
+│                                                           │
+│ • finish the retry logic after the review                 │
+│   /resume 4f0c2a7e-…                                      │
+│   [ Open ] [ Done ] [ Remove ]                            │
+```
+
+**Open** switches to that session, as `/resume` does. While Claude is working, or where
+Claude Code cannot switch right then, `/resume <id>` is put into the empty prompt box for
+you to press Enter (or named in a message when the box holds a draft). The link of the
+session you are in reads `this session`, with no Open.
+
 A session that starts with open tasks on the list opens it by itself, the cursor staying
 in the prompt box; close it and it stays closed until the next session. Where the list
 cannot open by itself - a narrow terminal, or an app that draws no pane nobody asked for -
@@ -135,8 +165,10 @@ a short message says how many tasks are open, and `##` shows them.
 | Key or button | What it does |
 | :-- | :-- |
 | `todo: <task>` or `#todo: <task>`, then Enter | adds the task; nothing goes to Claude |
+| `todo-session: <comment>` or `todo: session: <comment>`, then Enter | adds the comment with a link to this session |
 | `##` in the empty prompt box | opens the list |
 | `/vero-todo` | opens the list and describes the plugin, with how many tasks are open |
+| **Open** | switches to the linked session |
 | **Done** | strikes the task through and moves it down |
 | **Undo** | brings a done task back |
 | **Remove** | asks `Remove?`: **Yes** deletes the task, **No** keeps it |
